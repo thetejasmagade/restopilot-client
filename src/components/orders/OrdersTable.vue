@@ -40,21 +40,26 @@ const totalPages = computed(() =>
 );
 
 // Fetch data from backend API
+let requestId = 0;
+const errorMsg = ref("");
+
 const fetchData = async (isFromRefresh: any) => {
+  const thisRequest = ++requestId;
   data.value = [];
   totalItems.value = 0;
   totalAmt.value = 0;
+  errorMsg.value = "";
   if (isFromRefresh == true) refreshing.value = true;
   isLoading.value = true;
   try {
     const body = {
       mobile: Number(localStorage.getItem("mobile_no")),
-      search: filters.value.search || "",
+      search: (filters.value.search || "").trim(),
       startDate: filters.value.startDate
-        ? new Date(filters.value.startDate).toLocaleDateString()
+        ? format(new Date(filters.value.startDate), "yyyy-MM-dd")
         : null,
       endDate: filters.value.endDate
-        ? new Date(filters.value.endDate).toLocaleDateString()
+        ? format(new Date(filters.value.endDate), "yyyy-MM-dd")
         : null,
       limit: itemsPerPage.value,
       offset: (currentPage.value - 1) * itemsPerPage.value,
@@ -74,26 +79,32 @@ const fetchData = async (isFromRefresh: any) => {
     if (!response.ok) throw new Error("Failed to fetch data");
 
     const result = await response.json();
+    if (thisRequest !== requestId) return; // a newer request superseded this one
     data.value = result.orders || [];
-    totalItems.value = result.totalItems || 0; // Assuming the total count is returned as `totalItems`
+    totalItems.value = result.totalItems || 0;
     totalAmt.value = result.totalAmt || 0;
   } catch (error) {
+    if (thisRequest !== requestId) return;
     console.error("Error fetching data:", error);
+    errorMsg.value = "Could not load orders. Please try again.";
     data.value = [];
     totalItems.value = 0;
     totalAmt.value = 0;
   } finally {
-    isLoading.value = false;
-    if (isFromRefresh == true)
-      setTimeout(() => (refreshing.value = false), 500);
+    if (thisRequest === requestId) {
+      isLoading.value = false;
+      if (isFromRefresh == true)
+        setTimeout(() => (refreshing.value = false), 500);
+    }
   }
 };
 
 // Watch for changes in filters or current page
-watch([filters, currentPage], fetchData, { immediate: true });
+watch([filters, currentPage], () => fetchData(false), { immediate: true });
 
-// Handle filter updates from Filters.vue
+// Handle filter updates from Filters.vue (always go back to the first page)
 const updateFilters = (newFilters: any) => {
+  currentPage.value = 1;
   filters.value = newFilters;
 };
 
@@ -216,7 +227,7 @@ const badgeTypeClasses = (badgeType: any) => {
             <td
               class="px-3 py-2 text-green-500 dark:text-green-300 whitespace-nowrap"
             >
-              {{ "₹" + row.total_amt + ".00" }}
+              {{ "₹" + Number(row.total_amt).toLocaleString("en-IN") }}
             </td>
             <td class="px-3 py-2 dark:text-gray-200 whitespace-nowrap">
               <Popover>
@@ -296,7 +307,18 @@ const badgeTypeClasses = (badgeType: any) => {
       </div>
     </div>
 
-    <div v-if="!isLoading && !data.length" class="flex justify-center mt-4">
+    <div
+      v-if="!isLoading && errorMsg"
+      class="mt-4 text-center text-red-500 text-sm"
+    >
+      {{ errorMsg }}
+      <button class="underline ml-1" @click="fetchData(true)">Retry</button>
+    </div>
+
+    <div
+      v-if="!isLoading && !errorMsg && !data.length"
+      class="flex justify-center mt-4"
+    >
       <div>
         <div class="flex justify-center">
           <img class="h-24 w-24" src="@/assets/icons/base/no-records.svg" />
@@ -309,6 +331,12 @@ const badgeTypeClasses = (badgeType: any) => {
 
     <!-- Pagination Controls -->
     <div class="flex items-center justify-end mt-4 space-x-2">
+      <span
+        v-if="totalPages > 0"
+        class="text-sm text-gray-500 dark:text-gray-300 mr-2"
+      >
+        Page {{ currentPage }} of {{ totalPages }}
+      </span>
       <button
         @click="currentPage--"
         :disabled="currentPage === 1 || !data.length"
@@ -318,7 +346,7 @@ const badgeTypeClasses = (badgeType: any) => {
       </button>
       <button
         @click="currentPage++"
-        :disabled="currentPage === totalPages || !data.length"
+        :disabled="currentPage >= totalPages || !data.length"
         class="px-3 py-1 rounded bg-gray-200 dark:bg-gray-700 dark:text-gray-200 hover:bg-gray-300 dark:hover:bg-gray-600 disabled:opacity-50"
       >
         Next
